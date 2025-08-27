@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8">
+  <title>Restoran Sipariş Sistemi</title>
+  <style>
+    body { font-family: Arial, sans-serif; }
+    .tabs { margin-bottom: 20px; }
+    .tab { display: inline-block; padding: 10px 20px; border: 1px solid #333; cursor: pointer; }
+    .tab.active { background-color: #333; color: #fff; }
+    .tab-content { display: none; }
+    .tab-content.active { display: block; }
+    .menu-item, .cart-item, .order-box { border: 1px solid #333; padding: 10px; margin: 5px; display: inline-block; width: 200px; vertical-align: top; }
+    .category-title { margin-top: 20px; font-weight: bold; font-size: 18px; }
+  </style>
+</head>
+<body>
+  <h1>Restoran Sipariş Sistemi</h1>
+
+  <div class="tabs">
+    <div class="tab active" data-tab="menuTab">Menü</div>
+    <div class="tab" data-tab="ordersTab">Alınan Siparişler</div>
+    <div class="tab" data-tab="completedTab">Çıkan Siparişler</div>
+  </div>
+
+  <div id="menuTab" class="tab-content active">
+    <div id="menu"></div>
+    <h2>Sepet</h2>
+    <div id="cart"></div>
+    <input type="text" id="masaInput" placeholder="Masa No">
+    <input type="text" id="paketInput" placeholder="Paket Servis">
+    <button id="confirmOrderBtn">Siparişi Onayla</button>
+  </div>
+
+  <div id="ordersTab" class="tab-content">
+    <h2>Alınan Siparişler</h2>
+    <div id="orders"></div>
+  </div>
+
+  <div id="completedTab" class="tab-content">
+    <h2>Çıkan Siparişler</h2>
+    <button id="clearCompletedBtn">Gün Sonu Temizle</button>
+    <div id="completedOrders"></div>
+  </div>
+
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/12.1.0/firebase-app.js";
+    import { getAnalytics } from "https://www.gstatic.com/firebasejs/12.1.0/firebase-analytics.js";
+    import { getDatabase, ref, set, push, onValue, remove } from "https://www.gstatic.com/firebasejs/12.1.0/firebase-database.js";
+
+    const firebaseConfig = {
+      apiKey: "AIzaSyB6pq7tyggq2dTbolGVkChN4aJk4bv8eEQ",
+      authDomain: "yemek-3503b.firebaseapp.com",
+      databaseURL: "https://yemek-3503b-default-rtdb.firebaseio.com",
+      projectId: "yemek-3503b",
+      storageBucket: "yemek-3503b.firebasestorage.app",
+      messagingSenderId: "1032775677185",
+      appId: "1:1032775677185:web:ca449506135dd04ab69700",
+      measurementId: "G-TS274PKKDG"
+    };
+
+    const app = initializeApp(firebaseConfig);
+    const analytics = getAnalytics(app);
+    const db = getDatabase(app);
+
+    // Menü verileri (yerel)
+    const menuItems = {
+      "Yiyecekler":[
+        {name:"Çiğ Köfte 5 Parça", price:1500},
+        {name:"Çiğ Köfte 10 Parça", price:3000},
+        {name:"Çiğ Köfte 15 Parça", price:4000},
+        {name:"Çiğ Köfte 21 Parça", price:5000},
+        {name:"Çiğ Köfte Normal Dürüm", price:1500},
+        {name:"Çiğ Köfte Doritoslu Dürüm", price:2000},
+        {name:"Çiğ Köfte Normal Suşi Yarım Porsiyon", price:2500},
+        {name:"Çiğ Köfte Normal Suşi Tam Porsiyon", price:5000},
+        {name:"Çiğ Köfte Doritoslu Suşi Yarım Porsiyon", price:3500},
+        {name:"Çiğ Köfte Doritoslu Suşi Tam Porsiyon", price:7000},
+        {name:"Tavuklu Pilav", price:2500},
+        {name:"Sade Pilav", price:2000},
+        {name:"Köfte Pilav", price:5000},
+        {name:"Köfte Ekmek", price:3000},
+        {name:"Köfte Lavaş", price:3000}
+      ],
+      "İçecekler":[
+        {name:"Ayran", price:500},
+        {name:"Pepsi", price:500},
+        {name:"Pepsi Diet", price:500},
+        {name:"Dyo", price:500},
+        {name:"Sprite", price:500},
+        {name:"Miranda", price:500},
+        {name:"Su", price:250}
+      ]
+    };
+
+    let cart=[], editingOrderId=null;
+
+    const menuDiv = document.getElementById("menu");
+    const cartDiv = document.getElementById("cart");
+    const ordersDiv = document.getElementById("orders");
+    const completedDiv = document.getElementById("completedOrders");
+    const masaInput = document.getElementById("masaInput");
+    const paketInput = document.getElementById("paketInput");
+    const confirmBtn = document.getElementById("confirmOrderBtn");
+    const clearCompletedBtn = document.getElementById("clearCompletedBtn");
+
+    function renderMenu(){
+      menuDiv.innerHTML="";
+      for(const category in menuItems){
+        const title = document.createElement("div");
+        title.className="category-title";
+        title.textContent=category;
+        menuDiv.appendChild(title);
+
+        menuItems[category].forEach((item,i)=>{
+          const div=document.createElement("div");
+          div.className="menu-item";
+          div.innerHTML=`<b>${item.name}</b><br>Fiyat: ${item.price} IQD<br>Adet: <input type="number" id="${category}-${i}" value="1" min="1"><button id="add-${category}-${i}">Sepete Ekle</button>`;
+          menuDiv.appendChild(div);
+          div.querySelector(`#add-${category}-${i}`).addEventListener("click", ()=>{
+            const qty=parseInt(document.getElementById(`${category}-${i}`).value);
+            cart.push({...menuItems[category][i], qty});
+            renderCart();
+          });
+        });
+      }
+    }
+
+    function renderCart(){
+      cartDiv.innerHTML="";
+      cart.forEach((item,i)=>{
+        const div=document.createElement("div");
+        div.className="cart-item";
+        div.innerHTML=`${item.name} x ${item.qty} <button id="remove-${i}">Sil</button>`;
+        cartDiv.appendChild(div);
+        div.querySelector(`#remove-${i}`).addEventListener("click",()=>{cart.splice(i,1); renderCart();});
+      });
+    }
+
+    function createOrder(){
+      if(cart.length===0){ alert("Sepet boş!"); return;}
+      const info = masaInput.value ? masaInput.value : paketInput.value ? paketInput.value : "Bilinmiyor";
+      const orderData={info, items:[...cart], zaman:new Date().toLocaleTimeString()};
+
+      if(editingOrderId){
+        const orderRef = ref(db,'orders/'+editingOrderId);
+        set(orderRef, orderData);
+        editingOrderId=null;
+      } else {
+        const newRef = push(ref(db,'orders'));
+        set(newRef,orderData);
+      }
+
+      cart=[];
+      renderCart();
+      masaInput.value="";
+      paketInput.value="";
+    }
+
+    // Alınan Siparişleri çek
+    onValue(ref(db,'orders'), snapshot=>{
+      ordersDiv.innerHTML="";
+      const data = snapshot.val();
+      const orders = data ? Object.entries(data).map(([id,val])=>({id,...val})) : [];
+      orders.forEach(order=>{
+        const div=document.createElement("div");
+        div.className="order-box";
+        div.innerHTML=`<b>${order.info}</b><br>${order.items.map(i=>i.name+" x"+i.qty).join("<br>")}<br>
+        <button id="complete-${order.id}">Çıktı</button>
+        <button id="delete-${order.id}">İptal</button>
+        <button id="edit-${order.id}">Düzenle/Ekle</button>`;
+        ordersDiv.appendChild(div);
+
+        div.querySelector(`#complete-${order.id}`).addEventListener("click",()=>{
+          const newRef=push(ref(db,'completedOrders'));
+          set(newRef,order);
+          remove(ref(db,'orders/'+order.id));
+        });
+        div.querySelector(`#delete-${order.id}`).addEventListener("click",()=>{remove(ref(db,'orders/'+order.id));});
+        div.querySelector(`#edit-${order.id}`).addEventListener("click",()=>{
+          cart=[...order.items]; renderCart(); editingOrderId=order.id;
+        });
+      });
+    });
+
+    // Çıkan siparişleri çek
+    onValue(ref(db,'completedOrders'), snapshot=>{
+      completedDiv.innerHTML="";
+      const data = snapshot.val();
+      const completedOrders = data ? Object.entries(data).map(([id,val])=>({id,...val})) : [];
+      completedOrders.forEach(order=>{
+        const div=document.createElement("div");
+        div.className="order-box";
+        div.innerHTML=`<b>${order.info}</b><br>${order.items.map(i=>i.name+" x"+i.qty).join("<br>")}`;
+        completedDiv.appendChild(div);
+      });
+    });
+
+    clearCompletedBtn.addEventListener("click",()=>{
+      onValue(ref(db,'completedOrders'), snapshot=>{
+        const data = snapshot.val();
+        if(data){
+          Object.keys(data).forEach(id=>{
+            remove(ref(db,'completedOrders/'+id));
+          });
+        }
+      }, {once:true});
+    });
+
+    confirmBtn.addEventListener("click", createOrder);
+
+    renderMenu();
+
+    // Sekmeler
+    const tabs = document.querySelectorAll('.tab');
+    const tabContents = document.querySelectorAll('.tab-content');
+    tabs.forEach(tab=>{
+      tab.addEventListener('click', ()=>{
+        tabs.forEach(t=>t.classList.remove('active'));
+        tab.classList.add('active');
+        const target = tab.dataset.tab;
+        tabContents.forEach(tc=>tc.classList.remove('active'));
+        document.getElementById(target).classList.add('active');
+      });
+    });
+  </script>
+</body>
+</html>
